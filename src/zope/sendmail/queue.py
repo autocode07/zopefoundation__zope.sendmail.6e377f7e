@@ -101,7 +101,7 @@ MAX_SEND_TIME = 60*60*3
 #                            V                    |
 #                  ( message delivered )<---------+
 
-class QueueProcessorThread(threading.Thread):
+class QueueProcessorThread():
     """This thread is started at configuration time from the
     `mail:queuedDelivery` directive handler if processorThread is True.
     """
