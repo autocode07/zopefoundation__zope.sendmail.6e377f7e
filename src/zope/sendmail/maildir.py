@@ -42,14 +42,14 @@ class Maildir(object):
         subdir_tmp = os.path.join(path, 'tmp')
 
         if create and not access(path):
+            maildir = (os.path.isdir(subdir_cur) and os.path.isdir(subdir_new)
+                       and os.path.isdir(subdir_tmp))
+        else:
             os.mkdir(path)
             os.mkdir(subdir_cur)
             os.mkdir(subdir_new)
             os.mkdir(subdir_tmp)
             maildir = True
-        else:
-            maildir = (os.path.isdir(subdir_cur) and os.path.isdir(subdir_new)
-                       and os.path.isdir(subdir_tmp))
         if not maildir:
             raise ValueError('%s is not a Maildir folder' % path)
 
