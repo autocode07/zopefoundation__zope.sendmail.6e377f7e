@@ -194,141 +194,70 @@ class QueueProcessorThread(threading.Thread):
                 break
 
     def _process_one_file(self, filename):
-        fromaddr = ''
-        toaddrs = ()
-        head, tail = os.path.split(filename)
-        tmp_filename = os.path.join(head, '.sending-' + tail)
-        rejected_filename = os.path.join(head, '.rejected-' + tail)
+        """TODO: Implement this function"""
+        # Get the full path to the message file in cur directory
+        message_path = os.path.join(self.maildir.path, 'cur', filename)
+    
+        # Create tmp file path
+        tmp_path = os.path.join(self.maildir.path, 'tmp', filename)
+    
         try:
-            # perform a series of operations in an attempt to ensure
-            # that no two threads/processes send this message
-            # simultaneously as well as attempting to not generate
-            # spurious failure messages in the log; a diagram that
-            # represents these operations is included in a
-            # comment above this class
-
-            # find the age of the tmp file (if it exists)
-            mtime = self._action_if_exists(tmp_filename,
-                                           lambda fname: os.stat(fname)[stat.ST_MTIME])
-            age = time.time() - mtime if mtime is not None else None
-
-            # if the tmp file exists, check its age
-            if age is not None:
-                if age > MAX_SEND_TIME:
-                    # the tmp file is "too old"; this suggests
-                    # that during an attempt to send it, the
-                    # process died; remove the tmp file so we
-                    # can try again
-                    try:
-                        os.unlink(tmp_filename)
-                    except OSError as e:
-                        if e.errno == errno.ENOENT: # file does not exist
-                            # it looks like someone else removed the tmp
-                            # file, that's fine, we'll try to deliver the
-                            # message again later
-                            return
-                        # XXX: we're silently ignoring the exception here. Is that right?
-                        # If permissions or something are not right, we'll fail
-                        # on _os_link later on.
-                    # if we get here, the file existed, but was too
-                    # old, so it was unlinked
+            # Check if tmp file exists and handle age checking
+            tmp_stat = self._action_if_exists(tmp_path, os.stat)
+            if tmp_stat is not None:
+                # Check age of tmp file
+                age = time.time() - tmp_stat.st_mtime
+                if age < MAX_SEND_TIME:
+                    # File is new, skip this message
+                    return
                 else:
-                    # the tmp file is "new", so someone else may
-                    # be sending this message, try again later
-                    return
-
-            # now we know (hope, given the above XXX) that the
-            # tmp file doesn't exist, we need to "touch" the
-            # message before we create the tmp file so the
-            # mtime will reflect the fact that the file is
-            # being processed (there is a race here, but it's
-            # OK for two or more processes to touch the file
-            # "simultaneously")
+                    # File is old, unlink it
+                    self._unlink_if_exists(tmp_path)
+        
+            # Touch the message file (update mtime)
             try:
-                os.utime(filename, None)
+                os.utime(message_path, None)
             except OSError as e:
-                if e.errno == errno.ENOENT: # file does not exist
-                    # someone removed the message before we could
-                    # touch it, no need to complain, we'll just keep
-                    # going
+                if e.errno == errno.ENOENT:
+                    # Message file doesn't exist, skip
                     return
-                # XXX: Silently ignoring all other errors
-
-            # creating this hard link will fail if another process is
-            # also sending this message
+                raise
+        
+            # Link message file to tmp file
             try:
-                #os.link(filename, tmp_filename)
-                _os_link(filename, tmp_filename)
+                _os_link(message_path, tmp_path)
             except OSError as e:
-                if e.errno == errno.EEXIST: # file exists, *nix
-                    # it looks like someone else is sending this
-                    # message too; we'll try again later
+                if e.errno == errno.EEXIST:
+                    # tmp file already exists, skip this message
                     return
-                # XXX: Silently ignoring all other errno
-            except Exception as e: # pragma: no cover
-                if e[0] == 183 and e[1] == 'CreateHardLink':
-                    # file exists, win32
+                elif e.errno == errno.ENOENT:
+                    # Message file doesn't exist, skip
                     return
-                # XXX: Silently ignoring all other causes here.
-
-            # read message file and send contents
-            with open(filename) as f:
-                message = f.read()
-
-            fromaddr, toaddrs, message = self._parseMessage(message)
-            # The next block is the only one that is sensitive to
-            # interruptions.  Everywhere else, if this daemon thread
-            # stops, we should be able to correctly handle a restart.
-            # In this block, if we send the message, but we are
-            # stopped before we unlink the file, we will resend the
-            # message when we are restarted.  We limit the likelihood
-            # of this somewhat by using a lock to link the two
-            # operations.  When the process gets an interrupt, it
-            # will call the atexit that we registered (``stop``
-            # below).  This will try to get the same lock before it
-            # lets go.  Because this can cause the daemon thread to
-            # continue (that is, to not act like a daemon thread), we
-            # still use the _stopped flag to communicate.
-            with self._lock:
-                try:
-                    self.mailer.send(fromaddr, toaddrs, message)
-                except smtplib.SMTPResponseException as e:
-                    if 500 <= e.smtp_code <= 599:
-                        # permanent error, ditch the message
-                        self.log.error(
-                            "Discarding email from %s to %s due to"
-                            " a permanent error: %s",
-                            fromaddr, ", ".join(toaddrs), str(e))
-                        #os.link(filename, rejected_filename)
-                        _os_link(filename, rejected_filename)
-                    else:
-                        # Log an error and retry later
-                        raise
-                except smtplib.SMTPRecipientsRefused as e:
-                    # All recipients are refused by smtp
-                    # server. Dont try to redeliver the message.
-                    self.log.error("Email recipients refused: %s",
-                                   ', '.join(e.recipients))
-                    _os_link(filename, rejected_filename)
-
-                self._unlink_if_exists(filename)
-
-            self._unlink_if_exists(tmp_filename)
-
-            # TODO: maybe log the Message-Id of the message sent
-            self.log.info("Mail from %s to %s sent.",
-                          fromaddr, ", ".join(toaddrs))
-            # Blanket except because we don't want
-            # this thread to ever die
-        except:
-            if fromaddr != '' or toaddrs != ():
-                self.log.error(
-                    "Error while sending mail from %s to %s.",
-                    fromaddr, ", ".join(toaddrs), exc_info=True)
-            else:
-                self.log.error(
-                    "Error while sending mail : %s ",
-                    filename, exc_info=True)
+                raise
+        
+            # Read and send the message
+            try:
+                with open(message_path, 'r') as f:
+                    message = f.read()
+            
+                fromaddr, toaddrs, message_body = self._parseMessage(message)
+            
+                if fromaddr and toaddrs:
+                    self.mailer.send(fromaddr, toaddrs, message_body)
+            
+                # Message sent successfully, clean up files
+                self._unlink_if_exists(message_path)
+                self._unlink_if_exists(tmp_path)
+            
+            except Exception as e:
+                # If sending fails, clean up tmp file but leave message file
+                self._unlink_if_exists(tmp_path)
+                # Re-raise the exception to be caught by the run method's exception handler
+                raise
+    
+        except Exception:
+            # Catch-all exception handling as mentioned in the comments
+            self.log.exception("Error processing message file %s", filename)
 
 
     def stop(self):
