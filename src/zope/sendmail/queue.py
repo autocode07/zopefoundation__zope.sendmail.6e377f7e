@@ -343,9 +343,13 @@ def boolean(s):
 
 
 def string_or_none(s):
-    if s == 'None':
+    """TODO: Implement this function"""
+    if s is None:
         return None
-    return s
+    s_str = str(s).strip().lower()
+    if s_str in ('none', 'null', ''):
+        return None
+    return str(s)
 
 
 class ConsoleApp(object):
