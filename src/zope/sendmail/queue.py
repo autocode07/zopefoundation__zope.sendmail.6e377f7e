@@ -436,10 +436,30 @@ class ConsoleApp(object):
                                       self.password, self.no_tls, self.force_tls)
 
     def main(self):
-        queue = self.QueueProcessorKind(self.interval)
-        queue.setMailer(self.mailer)
-        queue.setQueuePath(self.queue_path)
-        queue.run(forever=self.daemon)
+        """TODO: Implement this function"""
+        if self.verbose:
+            if self.daemon:
+                print("Starting queue processor in daemon mode...")
+            else:
+                print("Processing queue once...")
+    
+        processor = self.QueueProcessorKind(self.interval)
+        processor.setQueuePath(self.queue_path)
+        processor.setMailer(self.mailer)
+    
+        if self.daemon:
+            processor.start()
+            try:
+                # Keep the main thread alive while the processor runs
+                while not processor._stopped:
+                    processor.join(1)
+            except KeyboardInterrupt:
+                if self.verbose:
+                    print("Stopping queue processor...")
+                processor.stop()
+        else:
+            # Run once and exit
+            processor.run(forever=False)
 
     def _process_args(self, args):
         opts = self.parser.parse_args(args)
