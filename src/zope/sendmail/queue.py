@@ -162,18 +162,6 @@ class QueueProcessorThread(threading.Thread):
 
         return fromaddr, toaddrs, rest
 
-    def _action_if_exists(self, fname, func, default=None):
-        # apply the func to the fname, ignoring exceptions that
-        # happen when the file does not exist.
-        try:
-            return func(fname)
-        except OSError as e:
-            if e.errno != errno.ENOENT:
-                # The file existed, but something unexpected
-                # happened. Report it
-                raise
-            return default
-
     def _unlink_if_exists(self, fname):
         self._action_if_exists(fname, os.unlink)
 
